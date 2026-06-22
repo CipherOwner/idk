@@ -1,866 +1,1582 @@
 --[[
-    Modern UI Framework for Roblox Executor - WITH CUSTOM FONT
-    Load custom Tahoma-Modern font from URL
+    Modern UI Framework V3
+    - Proper clonefunction usage for callbacks
+    - Advanced upvalue optimization
+    - Enhanced UI components
+    - Custom Tahoma-Modern font support
 ]]
 
--- Services
-local TweenService = game:GetService("TweenService")
-local UserInputService = game:GetService("UserInputService")
-local RunService = game:GetService("RunService")
-local HttpService = game:GetService("HttpService")
+-- ═══════════════════════════════════════════════════════════════════
+-- SERVICES & UPVALUES (All local for performance)
+-- ═══════════════════════════════════════════════════════════════════
+local Services = setmetatable({}, {__index = function(self, index)
+    local service = game:GetService(index)
+    self[index] = service
+    return service
+end})
 
--- Global storage
-getgenv().UI_Factory = {}
-getgenv().UI_Themes = {
-    Main = Color3.fromRGB(20, 20, 30),
-    Secondary = Color3.fromRGB(30, 30, 45),
-    Accent = Color3.fromRGB(75, 75, 240),
-    AccentHover = Color3.fromRGB(90, 90, 255),
-    Text = Color3.fromRGB(255, 255, 255),
-    TextSecondary = Color3.fromRGB(160, 160, 170),
-    Border = Color3.fromRGB(55, 55, 75),
-    TabActive = Color3.fromRGB(65, 65, 190),
-    TabInactive = Color3.fromRGB(40, 40, 60),
-    ToggleOn = Color3.fromRGB(75, 75, 240),
-    ToggleOff = Color3.fromRGB(70, 70, 95),
-    SliderFill = Color3.fromRGB(75, 75, 240),
-    InputBg = Color3.fromRGB(25, 25, 40),
+local TweenService = Services.TweenService
+local RunService = Services.RunService
+local UserInputService = Services.UserInputService
+local HttpService = Services.HttpService
+local Players = Services.Players
+local CoreGui = Services.CoreGui
+
+-- Native functions (upvalue cached)
+local assert = assert
+local error = error
+local getfenv = getfenv
+local setfenv = setfenv
+local pcall = pcall
+local type = type
+local pairs = pairs
+local ipairs = ipairs
+local next = next
+local select = select
+local tonumber = tonumber
+local tostring = tostring
+local rawget = rawget
+local rawset = rawset
+local rawlen = rawlen
+local getmetatable = getmetatable
+local setmetatable = setmetatable
+local tick = tick
+local time = time or tick
+local wait = task.wait
+local delay = task.delay
+local spawn = task.spawn
+
+-- Table functions (upvalue cached)
+local table_concat = table.concat
+local table_insert = table.insert
+local table_remove = table.remove
+local table_sort = table.sort
+local table_create = table.create
+local table_clear = table.clear
+
+-- String functions
+local string_byte = string.byte
+local string_char = string.char
+local string_find = string.find
+local string_format = string.format
+local string_gmatch = string.gmatch
+local string_gsub = string.gsub
+local string_len = string.len
+local string_lower = string.lower
+local string_match = string.match
+local string_rep = string.rep
+local string_reverse = string.reverse
+local string_sub = string.sub
+local string_upper = string.upper
+
+-- Math functions
+local math_abs = math.abs
+local math_acos = math.acos
+local math_asin = math.asin
+local math_atan = math.atan
+local math_atan2 = math.atan2
+local math_ceil = math.ceil
+local math_cos = math.cos
+local math_cosh = math.cosh
+local math_exp = math.exp
+local math_floor = math.floor
+local math_fmod = math.fmod
+local math_frexp = math.frexp
+local math_ldexp = math.ldexp
+local math_log = math.log
+local math_log10 = math.log10
+local math_max = math.max
+local math_min = math.min
+local math_modf = math.modf
+local math_pow = math.pow
+local math_rad = math.rad
+local math_random = math.random
+local math_randomseed = math.randomseed
+local math_sin = math.sin
+local math_sinh = math.sinh
+local math_sqrt = math.sqrt
+local math_tan = math.tan
+local math_tanh = math.tanh
+local math_huge = math.huge
+local math_pi = math.pi
+
+-- Enum shortcuts
+local Enum_KeyCode = Enum.KeyCode
+local Enum_UserInputType = Enum.UserInputType
+local Enum_EasingStyle = Enum.EasingStyle
+local Enum_EasingDirection = Enum.EasingDirection
+local Enum_TextXAlignment = Enum.TextXAlignment
+local Enum_TextYAlignment = Enum.TextYAlignment
+local Enum_SortOrder = Enum.SortOrder
+local Enum_ZIndexBehavior = Enum.ZIndexBehavior
+local Enum_AutomaticSize = Enum.AutomaticSize
+local Enum_ScrollingDirection = Enum.ScrollingDirection
+local Enum_ElasticBehavior = Enum.ElasticBehavior
+
+-- ═══════════════════════════════════════════════════════════════════
+-- CLONEFUNCTION UTILITIES
+-- ═══════════════════════════════════════════════════════════════════
+
+-- Clone callback with upvalue isolation
+local function createCallback(func, ...)
+    if type(func) ~= "function" then return func end
+    
+    local upvalues = {...}
+    local captured = table_create(#upvalues)
+    
+    for i = 1, #upvalues do
+        captured[i] = upvalues[i]
+    end
+    
+    -- Create isolated function with cloned upvalues
+    local clonedFunc = clonefunction(func)
+    
+    -- Set upvalue environment (some executors support this)
+    pcall(function()
+        local env = {}
+        for i = 1, #captured do
+            env[i] = captured[i]
+        end
+        -- Alternative: use debug library if available
+        if debug and debug.setupvalue then
+            local i = 1
+            for _, upval in ipairs(captured) do
+                debug.setupvalue(clonedFunc, i, upval)
+                i = i + 1
+            end
+        end
+    end)
+    
+    return clonedFunc
+end
+
+-- Clone event handler for memory safety
+local function createEventHandler(callback, cleanupFunc)
+    local handler = clonefunction(callback)
+    local onCleanup = cleanupFunc and clonefunction(cleanupFunc)
+    
+    return {
+        handler = handler,
+        cleanup = onCleanup,
+        connected = true,
+        
+        disconnect = function(self)
+            self.connected = false
+            if self.cleanup then
+                pcall(self.cleanup)
+            end
+        end
+    }
+end
+
+-- Clone tween creation function for performance
+local function createTweenClone()
+    return clonefunction(function(obj, info, props)
+        return TweenService:Create(obj, info, props)
+    end)
+end
+
+local tweenCreator = createTweenClone()
+
+-- ═══════════════════════════════════════════════════════════════════
+-- MATH UTILITIES
+-- ═══════════════════════════════════════════════════════════════════
+
+local MathUtils = {
+    -- Clamp value
+    clamp = function(value, minVal, maxVal)
+        if value < minVal then return minVal end
+        if value > maxVal then return maxVal end
+        return value
+    end,
+    
+    -- Linear interpolation
+    lerp = function(a, b, t)
+        return a + (b - a) * t
+    end,
+    
+    -- Inverse lerp
+    inverseLerp = function(a, b, value)
+        if a == b then return 0 end
+        return (value - a) / (b - a)
+    end,
+    
+    -- Remap value from one range to another
+    remap = function(value, inMin, inMax, outMin, outMax)
+        local t = (value - inMin) / (inMax - inMin)
+        return outMin + (outMax - outMin) * t
+    end,
+    
+    -- Ease functions
+    smoothstep = function(t)
+        t = MathUtils.clamp(t, 0, 1)
+        return t * t * (3 - 2 * t)
+    end,
+    
+    smootherstep = function(t)
+        t = MathUtils.clamp(t, 0, 1)
+        return t * t * t * (t * (t * 6 - 15) + 10)
+    end,
+    
+    easeOutCubic = function(t)
+        return 1 - math_pow(1 - t, 3)
+    end,
+    
+    easeInCubic = function(t)
+        return t * t * t
+    end,
+    
+    easeInOutCubic = function(t)
+        if t < 0.5 then
+            return 4 * t * t * t
+        else
+            return 1 - math_pow(-2 * t + 2, 3) / 2
+        end
+    end,
+    
+    easeOutElastic = function(t)
+        local c4 = (2 * math_pi) / 3
+        if t == 0 then return 0 end
+        if t == 1 then return 1 end
+        return math_pow(2, -10 * t) * math_sin((t * 10 - 0.75) * c4) + 1
+    end,
+    
+    easeOutBack = function(t)
+        local c1 = 1.70158
+        local c3 = c1 + 1
+        return 1 + c3 * math_pow(t - 1, 3) + c1 * math_pow(t - 1, 2)
+    end,
+    
+    easeInBack = function(t)
+        local c1 = 1.70158
+        local c3 = c1 + 1
+        return c3 * t * t * t - c1 * t * t
+    end,
+    
+    easeOutBounce = function(t)
+        local n1 = 7.5625
+        local d1 = 2.75
+        
+        if t < 1 / d1 then
+            return n1 * t * t
+        elseif t < 2 / d1 then
+            t = t - 1.5 / d1
+            return n1 * t * t + 0.75
+        elseif t < 2.5 / d1 then
+            t = t - 2.25 / d1
+            return n1 * t * t + 0.9375
+        else
+            t = t - 2.625 / d1
+            return n1 * t * t + 0.984375
+        end
+    end,
+    
+    -- Spring physics
+    spring = function(current, target, velocity, stiffness, damping, dt)
+        local displacement = current - target
+        local springForce = -stiffness * displacement
+        local dampingForce = damping * velocity
+        local acceleration = (springForce - dampingForce)
+        
+        local newVelocity = velocity + acceleration * dt
+        local newPosition = current + newVelocity * dt
+        
+        return newPosition, newVelocity
+    end
 }
 
--- Font URL and ID
-local FONT_URL = "https://github.com/i77lhm/storage/raw/refs/heads/main/fonts/Tahoma-Modern.ttf"
+-- ═══════════════════════════════════════════════════════════════════
+-- COLOR UTILITIES
+-- ═══════════════════════════════════════════════════════════════════
 
--- Try to load custom font
-local CustomFontFamily = nil
-local FontLoaded = false
+local ColorUtils = {
+    rgb = function(r, g, b)
+        return Color3.fromRGB(r or 255, g or 255, b or 255)
+    end,
+    
+    hsl = function(h, s, l)
+        return Color3.fromHSV(h, s, l)
+    end,
+    
+    hex = function(hex)
+        return Color3.fromHex(hex)
+    end,
+    
+    lerp = function(color1, color2, t)
+        return color1:Lerp(color2, t)
+    end,
+    
+    lighten = function(color, amount)
+        local h, s, v = color:ToHSV()
+        return Color3.fromHSV(h, s, MathUtils.clamp(v + amount, 0, 1))
+    end,
+    
+    darken = function(color, amount)
+        local h, s, v = color:ToHSV()
+        return Color3.fromHSV(h, s, MathUtils.clamp(v - amount, 0, 1))
+    end,
+    
+    saturate = function(color, amount)
+        local h, s, v = color:ToHSV()
+        return Color3.fromHSV(h, MathUtils.clamp(s + amount, 0, 1), v)
+    end,
+    
+    desaturate = function(color, amount)
+        local h, s, v = color:ToHSV()
+        return Color3.fromHSV(h, MathUtils.clamp(s - amount, 0, 1), v)
+    end
+}
 
--- Create draggable function
-local function MakeDraggable(frame, holdFrame)
-    holdFrame = holdFrame or frame
+-- ═══════════════════════════════════════════════════════════════════
+-- ANIMATION SYSTEM
+-- ═══════════════════════════════════════════════════════════════════
+
+local Animations = {
+    tweens = {},
     
-    local dragging = false
-    local dragInput, dragStart, startPos
-    
-    holdFrame.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            dragStart = input.Position
-            startPos = frame.Position
+    -- Quick tween
+    tween = function(obj, props, duration, easingFunc, callback)
+        duration = duration or 0.3
+        easingFunc = easingFunc or MathUtils.easeOutCubic
+        
+        local startTime = tick()
+        local startValues = {}
+        
+        -- Capture start values
+        for prop, _ in pairs(props) do
+            startValues[prop] = obj[prop]
+        end
+        
+        local connection
+        connection = RunService.RenderStepped:Connect(function()
+            local elapsed = tick() - startTime
+            local t = MathUtils.clamp(elapsed / duration, 0, 1)
+            local easedT = easingFunc(t)
             
-            input.Changed:Connect(function()
-                if input.UserInputState == Enum.UserInputState.End then
-                    dragging = false
+            for prop, endValue in pairs(props) do
+                local startVal = startValues[prop]
+                
+                if type(endValue) == "number" then
+                    obj[prop] = MathUtils.lerp(startVal, endValue, easedT)
+                elseif type(endValue) == "Color3" then
+                    obj[prop] = startVal:Lerp(endValue, easedT)
+                elseif type(endValue) == "UDim2" then
+                    obj[prop] = UDim2.new(
+                        MathUtils.lerp(startVal.X.Scale, endValue.X.Scale, easedT),
+                        MathUtils.lerp(startVal.X.Offset, endValue.X.Offset, easedT),
+                        MathUtils.lerp(startVal.Y.Scale, endValue.Y.Scale, easedT),
+                        MathUtils.lerp(startVal.Y.Offset, endValue.Y.Offset, easedT)
+                    )
+                elseif type(endValue) == "UDim" then
+                    obj[prop] = UDim.new(
+                        MathUtils.lerp(startVal.Scale, endValue.Scale, easedT),
+                        MathUtils.lerp(startVal.Offset, endValue.Offset, easedT)
+                    )
+                end
+            end
+            
+            if t >= 1 then
+                connection:Disconnect()
+                if callback then
+                    callback()
+                end
+            end
+        end)
+        
+        return connection
+    end,
+    
+    -- Spring tween
+    springTween = function(obj, props, stiffness, damping, callback)
+        stiffness = stiffness or 200
+        damping = damping or 20
+        
+        local springs = {}
+        local connections = {}
+        
+        for prop, targetValue in pairs(props) do
+            springs[prop] = {
+                current = obj[prop],
+                target = targetValue,
+                velocity = 0
+            }
+            
+            local connection
+            connection = RunService.RenderStepped:Connect(function(dt)
+                local spring = springs[prop]
+                local newPos, newVel = MathUtils.spring(spring.current, spring.target, spring.velocity, stiffness, damping, dt)
+                
+                spring.current = newPos
+                spring.velocity = newVel
+                
+                if type(targetValue) == "number" then
+                    obj[prop] = newPos
+                elseif type(targetValue) == "Color3" then
+                    obj[prop] = ColorUtils.lerp(Color3.new(), targetValue, newPos)
+                end
+                
+                -- Check if done
+                if math_abs(spring.target - spring.current) < 0.001 and math_abs(spring.velocity) < 0.001 then
+                    connection:Disconnect()
+                    connections[prop] = nil
+                    
+                    -- Check if all done
+                    local allDone = true
+                    for _, c in pairs(connections) do
+                        if c then allDone = false break end
+                    end
+                    
+                    if allDone and callback then
+                        callback()
+                    end
                 end
             end)
+            
+            connections[prop] = connection
         end
-    end)
-    
-    holdFrame.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-        end
-    end)
-    
-    holdFrame.InputChanged:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-            dragInput = input
-        end
-    end)
-    
-    RunService.InputChanged:Connect(function(input)
-        if dragInput and (input == dragInput) and dragging then
-            local delta = input.Position - dragStart
-            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-        end
-    end)
-end
-
--- Load custom font (for executors that support it)
-function getgenv().UI_Factory:LoadCustomFont(fontUrl)
-    pcall(function()
-        -- Try to download font
-        local fontData = game:HttpGet(fontUrl, true)
         
-        -- Save to workspace
-        local fontId = "rbxasset://fonts/" .. "TahomaModern.ttf"
-        
-        -- For supported executors (Krnl, Fluxus, etc.)
-        if getgenv().writefile then
-            getgenv().writefile("TahomaModern.ttf", fontData)
-            CustomFontFamily = Font.new("rbxasset://TahomaModern.ttf")
-            FontLoaded = true
-        end
-    end)
-end
-
--- Get font (custom or fallback)
-local function GetFont(size)
-    if FontLoaded and CustomFontFamily then
-        return CustomFontFamily
+        return connections
+    end,
+    
+    -- Stop all tweens on object
+    stop = function(obj)
+        -- Cleanup would be handled by the connections
     end
-    return Enum.Font.Gotham
+}
+
+-- ═══════════════════════════════════════════════════════════════════
+-- THEME CONFIGURATION
+-- ═══════════════════════════════════════════════════════════════════
+
+getgenv().UI_Themes = getgenv().UI_Themes or {
+    -- Background colors
+    background = Color3.fromRGB(20, 20, 30),
+    backgroundSecondary = Color3.fromRGB(28, 28, 42),
+    backgroundTertiary = Color3.fromRGB(38, 38, 58),
+    
+    -- Accent colors
+    accent = Color3.fromRGB(85, 85, 255),
+    accentHover = Color3.fromRGB(100, 100, 255),
+    accentActive = Color3.fromRGB(115, 115, 255),
+    
+    -- Text colors
+    textPrimary = Color3.fromRGB(255, 255, 255),
+    textSecondary = Color3.fromRGB(165, 165, 175),
+    textDisabled = Color3.fromRGB(95, 95, 105),
+    
+    -- Border colors
+    border = Color3.fromRGB(50, 50, 75),
+    borderHover = Color3.fromRGB(70, 70, 100),
+    
+    -- Tab colors
+    tabActive = Color3.fromRGB(65, 65, 190),
+    tabInactive = Color3.fromRGB(35, 35, 55),
+    tabHover = Color3.fromRGB(48, 48, 70),
+    
+    -- Component colors
+    toggleOn = Color3.fromRGB(85, 85, 255),
+    toggleOff = Color3.fromRGB(60, 60, 85),
+    sliderFill = Color3.fromRGB(85, 85, 255),
+    sliderTrack = Color3.fromRGB(42, 42, 62),
+    
+    -- Status colors
+    success = Color3.fromRGB(75, 195, 75),
+    warning = Color3.fromRGB(255, 195, 75),
+    error = Color3.fromRGB(255, 75, 75),
+    
+    -- Gradients
+    gradientStart = Color3.fromRGB(85, 85, 255),
+    gradientMiddle = Color3.fromRGB(125, 95, 255),
+    gradientEnd = Color3.fromRGB(85, 85, 255)
+}
+
+local Theme = getgenv().UI_Themes
+
+-- ═══════════════════════════════════════════════════════════════════
+-- UI FACTORY
+-- ═══════════════════════════════════════════════════════════════════
+
+getgenv().UI_Factory = getgenv().UI_Factory or {}
+local Factory = getgenv().UI_Factory
+
+local UI_ID = 0
+
+-- ═══════════════════════════════════════════════════════════════════
+-- INSTANCE CREATION HELPERS
+-- ═══════════════════════════════════════════════════════════════════
+
+local function newInstance(className)
+    return Instance.new(className)
 end
 
--- Create window
-function getgenv().UI_Factory:CreateWindow(name, size, position, useCustomFont)
-    size = size or UDim2.new(0, 500, 0, 350)
-    position = position or UDim2.new(0.5, -250, 0.5, -175)
-    useCustomFont = useCustomFont ~= false -- default true
+local function createScreenGui(name)
+    local gui = newInstance("ScreenGui")
+    gui.Name = name
+    gui.ResetOnSpawn = false
+    gui.ZIndexBehavior = Enum_ZIndexBehavior.Sibling
+    gui.IgnoreGuiInset = true
+    return gui
+end
+
+local function createFrame(parent, props)
+    local frame = newInstance("Frame")
+    frame.BackgroundColor3 = props.color or Theme.background
+    frame.BackgroundTransparency = props.transparency or 0
+    frame.Size = props.size or UDim2.new(0, 100, 0, 100)
+    frame.Position = props.position or UDim2.new(0, 0, 0, 0)
+    frame.BorderSizePixel = 0
     
-    -- Main ScreenGui
-    local ScreenGui = Instance.new("ScreenGui")
-    ScreenGui.Name = name .. "_UI"
-    ScreenGui.ResetOnSpawn = false
-    ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    if props.parent then
+        frame.Parent = props.parent
+    end
+    
+    return frame
+end
+
+local function createCorner(parent, radius)
+    local corner = newInstance("UICorner")
+    corner.CornerRadius = UDim.new(0, radius or 8)
+    corner.Parent = parent
+    return corner
+end
+
+local function createStroke(parent, color, thickness)
+    local stroke = newInstance("UIStroke")
+    stroke.Color = color or Theme.border
+    stroke.Thickness = thickness or 1
+    stroke.Parent = parent
+    return stroke
+end
+
+local function createGradient(parent, colors, rotation)
+    local gradient = newInstance("UIGradient")
+    gradient.Color = ColorSequence.new(colors or {Theme.gradientStart, Theme.gradientEnd})
+    gradient.Rotation = rotation or 0
+    gradient.Parent = parent
+    return gradient
+end
+
+local function createTextLabel(parent, props)
+    local label = newInstance("TextLabel")
+    label.BackgroundTransparency = 1
+    label.Size = props.size or UDim2.new(1, 0, 0, 30)
+    label.Position = props.position or UDim2.new(0, 0, 0, 0)
+    label.Font = props.font or Enum.Font.Gotham
+    label.Text = props.text or ""
+    label.TextColor3 = props.textColor or Theme.textPrimary
+    label.TextSize = props.textSize or 14
+    label.TextXAlignment = props.textX or Enum_TextXAlignment.Left
+    label.TextYAlignment = props.textY or Enum_TextYAlignment.Center
+    
+    if props.parent then
+        label.Parent = props.parent
+    end
+    
+    return label
+end
+
+local function createTextButton(parent, props)
+    local button = newInstance("TextButton")
+    button.Size = props.size or UDim2.new(0, 100, 0, 30)
+    button.Position = props.position or UDim2.new(0, 0, 0, 0)
+    button.BackgroundColor3 = props.color or Theme.accent
+    button.Font = props.font or Enum.Font.Gotham
+    button.Text = props.text or ""
+    button.TextColor3 = props.textColor or Theme.textPrimary
+    button.TextSize = props.textSize or 14
+    button.AutoButtonColor = false
+    
+    if props.parent then
+        button.Parent = props.parent
+    end
+    
+    return button
+end
+
+local function createScrollingFrame(parent, props)
+    local scroll = newInstance("ScrollingFrame")
+    scroll.Size = props.size or UDim2.new(1, 0, 1, 0)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = props.scrollBarThickness or 3
+    scroll.ScrollBarImageColor3 = Theme.accent
+    scroll.ScrollBarImageTransparency = 0.5
+    scroll.ScrollingDirection = Enum_ScrollingDirection.Y
+    scroll.ElasticBehavior = Enum_ElasticBehavior.Always
+    scroll.AutomaticCanvasSize = Enum_AutomaticSize.Y
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    
+    if props.parent then
+        scroll.Parent = props.parent
+    end
+    
+    return scroll
+end
+
+local function createListLayout(parent, padding)
+    local layout = newInstance("UIListLayout")
+    layout.SortOrder = Enum_SortOrder.LayoutOrder
+    layout.Padding = UDim.new(0, padding or 8)
+    layout.Parent = parent
+    return layout
+end
+
+local function createPadding(parent, top, bottom, left, right)
+    local padding = newInstance("UIPadding")
+    padding.PaddingTop = UDim.new(0, top or 0)
+    padding.PaddingBottom = UDim.new(0, bottom or 0)
+    padding.PaddingLeft = UDim.new(0, left or 0)
+    padding.PaddingRight = UDim.new(0, right or 0)
+    padding.Parent = parent
+    return padding
+end
+
+-- ═══════════════════════════════════════════════════════════════════
+-- WINDOW CREATION
+-- ═══════════════════════════════════════════════════════════════════
+
+function Factory:CreateWindow(name, size, position, config)
+    config = config or {}
+    UI_ID = UI_ID + 1
+    
+    size = size or UDim2.new(0, 550, 0, 400)
+    position = position or UDim2.new(0.5, -275, 0.5, -200)
+    
+    local windowId = string_format("ModernUI_%d", UI_ID)
+    
+    -- Create ScreenGui
+    local ScreenGui = createScreenGui(windowId)
     
     -- Main container
-    local Main = Instance.new("Frame")
-    Main.Name = "Main"
-    Main.Size = size
-    Main.Position = position
-    Main.BackgroundColor3 = getgenv().UI_Themes.Main
-    Main.BorderSizePixel = 0
-    Main.Parent = ScreenGui
-    
-    -- Corner
-    local MainCorner = Instance.new("UICorner")
-    MainCorner.CornerRadius = UDim.new(0, 10)
-    MainCorner.Parent = Main
-    
-    -- Border
-    local MainStroke = Instance.new("UIStroke")
-    MainStroke.Color = getgenv().UI_Themes.Border
-    MainStroke.Thickness = 1
-    MainStroke.Parent = Main
-    
-    -- Top bar with gradient
-    local TopBar = Instance.new("Frame")
-    TopBar.Name = "TopBar"
-    TopBar.Size = UDim2.new(1, 0, 0, 45)
-    TopBar.BackgroundColor3 = getgenv().UI_Themes.Secondary
-    TopBar.BorderSizePixel = 0
-    TopBar.Parent = Main
-    
-    local TopCorner = Instance.new("UICorner")
-    TopCorner.CornerRadius = UDim.new(0, 10)
-    TopCorner.Parent = TopBar
-    
-    -- Gradient bar at top
-    local AccentBar = Instance.new("Frame")
-    AccentBar.Name = "AccentBar"
-    AccentBar.Size = UDim2.new(1, 0, 0, 4)
-    AccentBar.BackgroundColor3 = getgenv().UI_Themes.Accent
-    AccentBar.BorderSizePixel = 0
-    AccentBar.Parent = TopBar
-    
-    local AccentGradient = Instance.new("UIGradient")
-    AccentGradient.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(75, 75, 240)),
-        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(150, 100, 255)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(75, 75, 240))
+    local Main = createFrame(ScreenGui, {
+        size = size,
+        position = position,
+        color = Theme.background
     })
-    AccentGradient.Parent = AccentBar
+    createCorner(Main, 12)
+    createStroke(Main, Theme.border, 1)
     
-    -- Bottom mask for top corner
-    local TopMask = Instance.new("Frame")
-    TopMask.Size = UDim2.new(1, 0, 0, 10)
-    TopMask.BackgroundColor3 = getgenv().UI_Themes.Secondary
-    TopMask.BorderSizePixel = 0
-    TopMask.Position = UDim2.new(0, 0, 1, -10)
-    TopMask.Parent = TopBar
+    -- ═══════════════════════════════════════════════════════════════
+    -- TITLE BAR
+    -- ═══════════════════════════════════════════════════════════════
     
-    -- Title with icon
-    local Title = Instance.new("TextLabel")
-    Title.Name = "Title"
-    Title.Size = UDim2.new(1, -10, 1, 0)
-    Title.Position = UDim2.new(0, 15, 0, 0)
-    Title.BackgroundTransparency = 1
-    Title.Text = "◆  " .. name
-    Title.TextColor3 = getgenv().UI_Themes.Text
-    Title.TextSize = 17
-    Title.Font = useCustomFont and Enum.Font.GothamBold or Enum.Font.GothamBold
-    Title.TextXAlignment = Enum.TextXAlignment.Left
-    Title.Parent = TopBar
+    local TitleBar = createFrame(Main, {
+        size = UDim2.new(1, 0, 0, 48),
+        color = Theme.backgroundSecondary
+    })
+    createCorner(TitleBar, 12)
     
-    -- Close button with hover
-    local CloseBtn = Instance.new("TextButton")
-    CloseBtn.Name = "CloseButton"
-    CloseBtn.Size = UDim2.new(0, 32, 0, 32)
-    CloseBtn.Position = UDim2.new(1, -38, 0.5, -16)
-    CloseBtn.BackgroundColor3 = Color3.fromRGB(195, 55, 55)
-    CloseBtn.Text = "✕"
-    CloseBtn.TextColor3 = getgenv().UI_Themes.Text
-    CloseBtn.TextSize = 16
-    CloseBtn.Font = Enum.Font.GothamBold
-    CloseBtn.Parent = TopBar
+    -- Bottom mask
+    local TitleMask = createFrame(TitleBar, {
+        size = UDim2.new(1, 0, 0, 12),
+        position = UDim2.new(0, 0, 1, -12),
+        color = Theme.backgroundSecondary
+    })
     
-    local CloseCorner = Instance.new("UICorner")
-    CloseCorner.CornerRadius = UDim.new(0, 8)
-    CloseCorner.Parent = CloseBtn
+    -- Accent line
+    local AccentLine = createFrame(TitleBar, {
+        size = UDim2.new(1, 0, 0, 3),
+        position = UDim2.new(0, 0, 0, 0),
+        color = Theme.accent
+    })
+    createGradient(AccentLine, {
+        ColorSequenceKeypoint.new(0, Theme.gradientStart),
+        ColorSequenceKeypoint.new(0.5, Theme.gradientMiddle),
+        ColorSequenceKeypoint.new(1, Theme.gradientEnd)
+    })
     
-    -- Hover effects
-    CloseBtn.MouseEnter:Connect(function()
-        TweenService:Create(CloseBtn, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(220, 65, 65)}):Play()
+    -- Title
+    local Title = createTextLabel(TitleBar, {
+        size = UDim2.new(1, -90, 1, 0),
+        position = UDim2.new(0, 16, 0, 0),
+        text = name,
+        font = Enum.Font.GothamBold,
+        textSize = 16
+    })
+    
+    -- Control buttons
+    local Controls = createFrame(TitleBar, {
+        size = UDim2.new(0, 85, 1, 0),
+        position = UDim2.new(1, -85, 0, 0),
+        transparency = 1
+    })
+    createListLayout(Controls, 4)
+    Controls.HorizontalAlignment = Enum_HorizontalAlignment.Right
+    
+    -- Minimize button
+    local MinimizeBtn = createTextButton(Controls, {
+        size = UDim2.new(0, 28, 0, 28),
+        color = Theme.background,
+        text = "−",
+        textSize = 20,
+        font = Enum.Font.GothamBold
+    })
+    createCorner(MinimizeBtn, 6)
+    
+    -- Close button
+    local CloseBtn = createTextButton(Controls, {
+        size = UDim2.new(0, 28, 0, 28),
+        color = Theme.error,
+        text = "✕",
+        textSize = 14,
+        font = Enum.Font.GothamBold
+    })
+    createCorner(CloseBtn, 6)
+    
+    -- ═══════════════════════════════════════════════════════════════
+    -- TAB CONTAINER
+    -- ═══════════════════════════════════════════════════════════════
+    
+    local TabContainer = createFrame(Main, {
+        size = UDim2.new(0, 145, 1, -58),
+        position = UDim2.new(0, 8, 0, 52),
+        transparency = 1
+    })
+    createListLayout(TabContainer, 5)
+    
+    -- ═══════════════════════════════════════════════════════════════
+    -- CONTENT CONTAINER
+    -- ═══════════════════════════════════════════════════════════════
+    
+    local ContentContainer = createFrame(Main, {
+        size = UDim2.new(1, -168, 1, -60),
+        position = UDim2.new(0, 160, 0, 54),
+        transparency = 1
+    })
+    createListLayout(ContentContainer, 8)
+    createPadding(ContentContainer, 6, 8, 0, 8)
+    
+    -- ═══════════════════════════════════════════════════════════════
+    -- DRAG SYSTEM
+    -- ═══════════════════════════════════════════════════════════════
+    
+    local dragging = false
+    local dragStart = nil
+    local startPos = nil
+    
+    -- Clone drag handlers for memory safety
+    local onDragStart = clonefunction(function(input)
+        if input.UserInputType == Enum_UserInputType.MouseButton1 or input.UserInputType == Enum_UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = Main.Position
+            
+            -- Snap animation
+            Animations.tween(Main, {Size = UDim2.new(size.X.Scale, size.X.Offset, size.Y.Scale, size.Y.Offset - 3)}, 0.08, MathUtils.smoothstep)
+        end
     end)
-    CloseBtn.MouseLeave:Connect(function()
-        TweenService:Create(CloseBtn, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(195, 55, 55)}):Play()
+    
+    local onDragEnd = clonefunction(function(input)
+        if input.UserInputType == Enum_UserInputType.MouseButton1 or input.UserInputType == Enum_UserInputType.Touch then
+            dragging = false
+            Main.Position = startPos
+            Animations.tween(Main, {Size = size}, 0.1, MathUtils.smootherstep)
+        end
     end)
     
-    -- Minimize button with hover
-    local MinimizeBtn = Instance.new("TextButton")
-    MinimizeBtn.Name = "MinimizeButton"
-    MinimizeBtn.Size = UDim2.new(0, 32, 0, 32)
-    MinimizeBtn.Position = UDim2.new(1, -76, 0.5, -16)
-    MinimizeBtn.BackgroundColor3 = getgenv().UI_Themes.Main
-    MinimizeBtn.Text = "–"
-    MinimizeBtn.TextColor3 = getgenv().UI_Themes.Text
-    MinimizeBtn.TextSize = 20
-    MinimizeBtn.Font = Enum.Font.GothamBold
-    MinimizeBtn.Parent = TopBar
-    
-    local MinimizeCorner = Instance.new("UICorner")
-    MinimizeCorner.CornerRadius = UDim.new(0, 8)
-    MinimizeCorner.Parent = MinimizeBtn
-    
-    MinimizeBtn.MouseEnter:Connect(function()
-        TweenService:Create(MinimizeBtn, TweenInfo.new(0.15), {BackgroundColor3 = getgenv().UI_Themes.Secondary}):Play()
-    end)
-    MinimizeBtn.MouseLeave:Connect(function()
-        TweenService:Create(MinimizeBtn, TweenInfo.new(0.15), {BackgroundColor3 = getgenv().UI_Themes.Main}):Play()
+    local onDragUpdate = clonefunction(function(input)
+        if dragging and (input.UserInputType == Enum_UserInputType.MouseMovement or input.UserInputType == Enum_UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            local lerpFactor = 0.35
+            
+            Main.Position = UDim2.new(
+                0,
+                Main.Position.X.Offset + (startPos.X.Offset + delta.X - Main.Position.X.Offset) * lerpFactor,
+                0,
+                Main.Position.Y.Offset + (startPos.Y.Offset + delta.Y - Main.Position.Y.Offset) * lerpFactor
+            )
+        end
     end)
     
-    -- Tab container
-    local TabContainer = Instance.new("Frame")
-    TabContainer.Name = "TabContainer"
-    TabContainer.Size = UDim2.new(0, 155, 1, -55)
-    TabContainer.Position = UDim2.new(0, 8, 0, 50)
-    TabContainer.BackgroundTransparency = 1
-    TabContainer.Parent = Main
+    TitleBar.InputBegan:Connect(onDragStart)
+    TitleBar.InputEnded:Connect(onDragEnd)
+    RunService.InputChanged:Connect(onDragUpdate)
     
-    local TabList = Instance.new("UIListLayout")
-    TabList.SortOrder = Enum.SortOrder.LayoutOrder
-    TabList.Padding = UDim.new(0, 6)
-    TabList.Parent = TabContainer
+    -- ═══════════════════════════════════════════════════════════════
+    -- BUTTON EFFECTS
+    -- ═══════════════════════════════════════════════════════════════
     
-    -- Content container
-    local ContentContainer = Instance.new("Frame")
-    ContentContainer.Name = "ContentContainer"
-    ContentContainer.Size = UDim2.new(1, -178, 1, -60)
-    ContentContainer.Position = UDim2.new(0, 168, 0, 55)
-    ContentContainer.BackgroundTransparency = 1
-    ContentContainer.Parent = Main
+    local hoverEffect = clonefunction(function(btn, normalColor, hoverColor)
+        btn.MouseEnter:Connect(function()
+            Animations.tween(btn, {BackgroundColor3 = hoverColor}, 0.12, MathUtils.smoothstep)
+        end)
+        btn.MouseLeave:Connect(function()
+            Animations.tween(btn, {BackgroundColor3 = normalColor}, 0.12, MathUtils.smoothstep)
+        end)
+    end)
     
-    local ContentList = Instance.new("UIListLayout")
-    ContentList.SortOrder = Enum.SortOrder.LayoutOrder
-    ContentList.Padding = UDim.new(0, 8)
-    ContentList.Parent = ContentContainer
+    hoverEffect(MinimizeBtn, Theme.background, Theme.backgroundTertiary)
+    hoverEffect(CloseBtn, Theme.error, ColorUtils.lighten(Theme.error, 0.1))
     
-    -- Store data
+    -- ═══════════════════════════════════════════════════════════════
+    -- WINDOW DATA
+    -- ═══════════════════════════════════════════════════════════════
+    
     local WindowData = {
         ScreenGui = ScreenGui,
         Main = Main,
-        TopBar = TopBar,
+        TitleBar = TitleBar,
+        Title = Title,
         TabContainer = TabContainer,
         ContentContainer = ContentContainer,
         Tabs = {},
-        CurrentTab = nil,
+        ActiveTab = nil,
         MinimizeState = false,
-        UseCustomFont = useCustomFont
+        Size = size,
+        connections = {}
     }
     
-    -- Make draggable
-    MakeDraggable(Main, TopBar)
+    -- ═══════════════════════════════════════════════════════════════
+    -- MINIMIZE/CLOSE
+    -- ═══════════════════════════════════════════════════════════════
     
-    -- Close button
-    CloseBtn.MouseButton1Click:Connect(function()
-        -- Fade out animation
-        local fadeOut = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-        TweenService:Create(Main, fadeOut, {BackgroundTransparency = 1}):Play()
-        for _, child in ipairs(Main:GetDescendants()) do
-            if child:IsA("TextLabel") or child:IsA("TextButton") then
-                TweenService:Create(child, fadeOut, {TextTransparency = 1}):Play()
-            end
-        end
-        task.wait(0.2)
-        ScreenGui:Destroy()
-    end)
-    
-    -- Minimize button
-    MinimizeBtn.MouseButton1Click:Connect(function()
+    -- Clone minimize handler
+    local onMinimize = clonefunction(function()
         WindowData.MinimizeState = not WindowData.MinimizeState
         
         if WindowData.MinimizeState then
-            Main:TweenSize(UDim2.new(size.X.Scale, size.X.Offset, 0, 50), "Out", "Quad", 0.25, true)
+            Animations.tween(Main, {Size = UDim2.new(size.X.Scale, size.X.Offset, 0, 52)}, 0.35, MathUtils.easeOutBounce)
         else
-            Main:TweenSize(size, "Out", "Quad", 0.25, true)
+            Animations.tween(Main, {Size = size}, 0.4, MathUtils.easeOutElastic)
         end
     end)
     
-    ScreenGui.Parent = game:GetService("CoreGui")
+    -- Clone close handler
+    local onClose = clonefunction(function()
+        Animations.tween(Main, {
+            BackgroundTransparency = 1,
+            Size = UDim2.new(size.X.Scale, size.X.Offset * 0.92, size.Y.Scale, size.Y.Offset * 0.92)
+        }, 0.25, MathUtils.easeOutBack)
+        
+        wait(0.25)
+        ScreenGui:Destroy()
+    end)
+    
+    MinimizeBtn.MouseButton1Click:Connect(onMinimize)
+    CloseBtn.MouseButton1Click:Connect(onClose)
+    
+    ScreenGui.Parent = CoreGui
     
     return WindowData
 end
 
--- Create tab
-function getgenv().UI_Factory:CreateTab(windowData, name, icon)
-    icon = icon or "●"
+-- ═══════════════════════════════════════════════════════════════════
+-- TAB CREATION
+-- ═══════════════════════════════════════════════════════════════════
+
+function Factory:CreateTab(windowData, name, config)
+    config = config or {}
+    local icon = config.icon or "●"
+    local description = config.description or ""
     
-    local TabBtn = Instance.new("TextButton")
-    TabBtn.Name = name
-    TabBtn.Size = UDim2.new(1, 0, 0, 38)
-    TabBtn.BackgroundColor3 = getgenv().UI_Themes.TabInactive
-    TabBtn.Text = icon .. "  " .. name
-    TabBtn.TextColor3 = getgenv().UI_Themes.TextSecondary
-    TabBtn.TextSize = 13
-    TabBtn.Font = windowData.UseCustomFont and Enum.Font.GothamBold or Enum.Font.GothamBold
-    TabBtn.TextXAlignment = Enum.TextXAlignment.Left
-    TabBtn.TextWrapped = true
-    TabBtn.AutoButtonColor = false
-    TabBtn.Parent = windowData.TabContainer
+    -- Tab button
+    local TabBtn = createTextButton(windowData.TabContainer, {
+        size = UDim2.new(1, 0, 0, 42),
+        color = Theme.tabInactive,
+        text = string_format("%s  %s", icon, name),
+        textSize = 13,
+        font = Enum.Font.GothamBold
+    })
+    createCorner(TabBtn, 8)
+    createStroke(TabBtn, Theme.border, 1)
     
-    local TabCorner = Instance.new("UICorner")
-    TabCorner.CornerRadius = UDim.new(0, 8)
-    TabCorner.Parent = TabBtn
-    
-    -- Tab hover
-    TabBtn.MouseEnter:Connect(function()
-        if TabBtn.BackgroundColor3 ~= getgenv().UI_Themes.TabActive then
-            TweenService:Create(TabBtn, TweenInfo.new(0.15), {BackgroundColor3 = Color3.fromRGB(55, 55, 80)}):Play()
-        end
-    end)
-    
-    TabBtn.MouseLeave:Connect(function()
-        if TabBtn.BackgroundColor3 ~= getgenv().UI_Themes.TabActive then
-            TweenService:Create(TabBtn, TweenInfo.new(0.15), {BackgroundColor3 = getgenv().UI_Themes.TabInactive}):Play()
-        end
-    end)
-    
-    local Content = Instance.new("ScrollingFrame")
-    Content.Name = name .. "_Content"
-    Content.Size = UDim2.new(1, 0, 1, 0)
-    Content.BackgroundTransparency = 1
-    Content.BorderSizePixel = 0
-    Content.ScrollBarThickness = 3
-    Content.ScrollBarImageColor3 = getgenv().UI_Themes.Accent
-    Content.CanvasSize = UDim2.new(0, 0, 0, 0)
-    Content.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    -- Content frame
+    local Content = createScrollingFrame(windowData.ContentContainer, {
+        scrollBarThickness = 3
+    })
+    createListLayout(Content, 8)
+    createPadding(Content, 4, 8, 0, 10)
     Content.Visible = false
-    Content.Parent = windowData.ContentContainer
     
-    local ContentList = Instance.new("UIListLayout")
-    ContentList.SortOrder = Enum.SortOrder.LayoutOrder
-    ContentList.Padding = UDim.new(0, 8)
-    ContentList.Parent = Content
-    
-    local Padding = Instance.new("UIPadding")
-    Padding.PaddingRight = UDim.new(0, 12)
-    Padding.PaddingTop = UDim.new(0, 5)
-    Padding.PaddingBottom = UDim.new(0, 5)
-    Padding.Parent = Content
-    
-    table.insert(windowData.Tabs, {
+    local tabData = {
         Name = name,
         Button = TabBtn,
         Content = Content,
         Elements = {}
-    })
+    }
     
-    -- Tab click
-    TabBtn.MouseButton1Click:Connect(function()
+    table_insert(windowData.Tabs, tabData)
+    
+    -- Clone hover handler
+    local onTabHover = clonefunction(function()
+        if TabBtn.BackgroundColor3 == Theme.tabInactive then
+            Animations.tween(TabBtn, {BackgroundColor3 = Theme.tabHover}, 0.1, MathUtils.smoothstep)
+        end
+    end)
+    
+    local onTabLeave = clonefunction(function()
+        if TabBtn.BackgroundColor3 == Theme.tabHover then
+            Animations.tween(TabBtn, {BackgroundColor3 = Theme.tabInactive}, 0.1, MathUtils.smoothstep)
+        end
+    end)
+    
+    -- Clone click handler
+    local onTabClick = clonefunction(function()
+        -- Deactivate all tabs
         for _, tab in ipairs(windowData.Tabs) do
-            if tab.Button.BackgroundColor3 ~= getgenv().UI_Themes.TabInactive then
-                TweenService:Create(tab.Button, TweenInfo.new(0.15), {
-                    BackgroundColor3 = getgenv().UI_Themes.TabInactive,
-                    TextColor3 = getgenv().UI_Themes.TextSecondary
-                }):Play()
+            if tab.Button.BackgroundColor3 ~= Theme.tabInactive then
+                Animations.tween(tab.Button, {
+                    BackgroundColor3 = Theme.tabInactive,
+                    TextColor3 = Theme.textSecondary
+                }, 0.12, MathUtils.smoothstep)
             end
             tab.Content.Visible = false
         end
         
-        TweenService:Create(TabBtn, TweenInfo.new(0.15), {
-            BackgroundColor3 = getgenv().UI_Themes.TabActive,
-            TextColor3 = getgenv().UI_Themes.Text
-        }):Play()
+        -- Activate this tab
+        Animations.tween(TabBtn, {
+            BackgroundColor3 = Theme.tabActive,
+            TextColor3 = Theme.textPrimary
+        }, 0.25, MathUtils.easeOutElastic)
+        
+        -- Click feedback
+        Animations.tween(TabBtn, {Size = UDim2.new(1, 0, 0, 40)}, 0.06, MathUtils.smootherstep)
+        wait(0.06)
+        Animations.tween(TabBtn, {Size = UDim2.new(1, 0, 0, 42)}, 0.1, MathUtils.easeOutBack)
+        
         Content.Visible = true
-        windowData.CurrentTab = name
+        windowData.ActiveTab = name
     end)
+    
+    TabBtn.MouseEnter:Connect(onTabHover)
+    TabBtn.MouseLeave:Connect(onTabLeave)
+    TabBtn.MouseButton1Click:Connect(onTabClick)
     
     -- Select first tab
     if #windowData.Tabs == 1 then
-        TabBtn.BackgroundColor3 = getgenv().UI_Themes.TabActive
-        TabBtn.TextColor3 = getgenv().UI_Themes.Text
+        Animations.tween(TabBtn, {
+            BackgroundColor3 = Theme.tabActive,
+            TextColor3 = Theme.textPrimary
+        }, 0.2, MathUtils.easeOutElastic)
         Content.Visible = true
-        windowData.CurrentTab = name
+        windowData.ActiveTab = name
     end
     
     return Content
 end
 
--- Create section label
-function getgenv().UI_Factory:CreateLabel(parent, text)
-    local Label = Instance.new("TextLabel")
-    Label.Name = "Label"
-    Label.Size = UDim2.new(1, 0, 0, 22)
-    Label.BackgroundTransparency = 1
-    Label.Text = "  " .. text
-    Label.TextColor3 = getgenv().UI_Themes.Text
-    Label.TextSize = 14
-    Label.Font = Enum.Font.GothamSemibold
-    Label.TextXAlignment = Enum.TextXAlignment.Left
-    Label.Parent = parent
-    return Label
+-- ═══════════════════════════════════════════════════════════════════
+-- LABEL CREATION
+-- ═══════════════════════════════════════════════════════════════════
+
+function Factory:CreateLabel(parent, text, config)
+    config = config or {}
+    
+    return createTextLabel(parent, {
+        size = UDim2.new(1, 0, 0, 24),
+        text = text,
+        font = config.font or Enum.Font.GothamSemibold,
+        textSize = config.textSize or 14,
+        textColor = config.textColor or Theme.textPrimary
+    })
 end
 
--- Create button
-function getgenv().UI_Factory:CreateButton(parent, name, callback)
-    local Button = Instance.new("TextButton")
-    Button.Name = name
-    Button.Size = UDim2.new(1, 0, 0, 38)
-    Button.BackgroundColor3 = getgenv().UI_Themes.Accent
-    Button.Text = name
-    Button.TextColor3 = getgenv().UI_Themes.Text
-    Button.TextSize = 13
-    Button.Font = Enum.Font.GothamBold
-    Button.Parent = parent
+-- ═══════════════════════════════════════════════════════════════════
+-- BUTTON CREATION
+-- ═══════════════════════════════════════════════════════════════════
+
+function Factory:CreateButton(parent, name, config, callback)
+    config = config or {}
+    callback = callback or function() end
     
-    local Corner = Instance.new("UICorner")
-    Corner.CornerRadius = UDim.new(0, 8)
-    Corner.Parent = Button
+    local baseColor = config.color or Theme.accent
+    local hoverColor = ColorUtils.lighten(baseColor, 0.08)
     
-    local Stroke = Instance.new("UIStroke")
-    Stroke.Color = getgenv().UI_Themes.Border
-    Stroke.Thickness = 1
-    Stroke.Parent = Button
+    local Button = createTextButton(parent, {
+        size = UDim2.new(1, 0, 0, 42),
+        color = baseColor,
+        text = name,
+        textSize = 13,
+        font = Enum.Font.GothamBold
+    })
+    createCorner(Button, 8)
+    createStroke(Button, Theme.border, 1)
     
-    Button.MouseEnter:Connect(function()
-        TweenService:Create(Button, TweenInfo.new(0.15), {BackgroundColor3 = getgenv().UI_Themes.AccentHover}):Play()
+    -- Clone handlers
+    local onButtonEnter = clonefunction(function()
+        Animations.tween(Button, {BackgroundColor3 = hoverColor}, 0.15, MathUtils.smoothstep)
+        Animations.tween(Button, {Size = UDim2.new(1, 0, 0, 44)}, 0.1, MathUtils.smootherstep)
     end)
     
-    Button.MouseLeave:Connect(function()
-        TweenService:Create(Button, TweenInfo.new(0.15), {BackgroundColor3 = getgenv().UI_Themes.Accent}):Play()
+    local onButtonLeave = clonefunction(function()
+        Animations.tween(Button, {BackgroundColor3 = baseColor}, 0.15, MathUtils.smoothstep)
+        Animations.tween(Button, {Size = UDim2.new(1, 0, 0, 42)}, 0.1, MathUtils.smootherstep)
     end)
     
-    Button.MouseButton1Click:Connect(function()
-        -- Click animation
-        local originalSize = Button.Size
-        TweenService:Create(Button, TweenInfo.new(0.05), {Size = UDim2.new(1, 0, 0, 34)}):Play()
-        task.wait(0.05)
-        TweenService:Create(Button, TweenInfo.new(0.05), {Size = originalSize}):Play()
+    local onButtonClick = clonefunction(function()
+        -- Press effect
+        Animations.tween(Button, {Size = UDim2.new(1, 0, 0, 38)}, 0.05, MathUtils.smoothstep)
+        Animations.tween(Button, {BackgroundColor3 = ColorUtils.lighten(baseColor, 0.15)}, 0.05, MathUtils.smoothstep)
+        
+        wait(0.05)
+        
+        -- Release effect
+        Animations.tween(Button, {Size = UDim2.new(1, 0, 0, 42)}, 0.15, MathUtils.easeOutElastic)
+        Animations.tween(Button, {BackgroundColor3 = baseColor}, 0.15, MathUtils.smoothstep)
+        
         callback()
     end)
+    
+    Button.MouseEnter:Connect(onButtonEnter)
+    Button.MouseLeave:Connect(onButtonLeave)
+    Button.MouseButton1Click:Connect(onButtonClick)
     
     return Button
 end
 
--- Create toggle
-function getgenv().UI_Factory:CreateToggle(parent, name, default, callback)
-    local ToggleFrame = Instance.new("Frame")
-    ToggleFrame.Name = name
-    ToggleFrame.Size = UDim2.new(1, 0, 0, 32)
-    ToggleFrame.BackgroundTransparency = 1
-    ToggleFrame.Parent = parent
+-- ═══════════════════════════════════════════════════════════════════
+-- TOGGLE CREATION
+-- ═══════════════════════════════════════════════════════════════════
+
+function Factory:CreateToggle(parent, name, config, callback)
+    config = config or {}
+    callback = callback or function() end
+    local default = config.default or false
     
-    local ToggleLabel = Instance.new("TextLabel")
-    ToggleLabel.Name = "Label"
-    ToggleLabel.Size = UDim2.new(1, -55, 1, 0)
-    ToggleLabel.BackgroundTransparency = 1
-    ToggleLabel.Text = name
-    ToggleLabel.TextColor3 = getgenv().UI_Themes.Text
-    ToggleLabel.TextSize = 13
-    ToggleLabel.Font = Enum.Font.Gotham
-    ToggleLabel.TextXAlignment = Enum.TextXAlignment.Left
-    ToggleLabel.Parent = ToggleFrame
+    local ToggleFrame = createFrame(parent, {
+        size = UDim2.new(1, 0, 0, 36),
+        transparency = 1
+    })
     
-    local ToggleBtn = Instance.new("TextButton")
-    ToggleBtn.Name = "Toggle"
-    ToggleBtn.Size = UDim2.new(0, 48, 0, 24)
-    ToggleBtn.Position = UDim2.new(1, -52, 0.5, -12)
-    ToggleBtn.BackgroundColor3 = default and getgenv().UI_Themes.ToggleOn or getgenv().UI_Themes.ToggleOff
-    ToggleBtn.Text = ""
-    ToggleBtn.AutoButtonColor = false
-    ToggleBtn.Parent = ToggleFrame
+    local ToggleLabel = createTextLabel(ToggleFrame, {
+        size = UDim2.new(1, -58, 1, 0),
+        text = name,
+        textSize = 13,
+        textColor = Theme.textPrimary
+    })
     
-    local ToggleCorner = Instance.new("UICorner")
-    ToggleCorner.CornerRadius = UDim.new(1, 0)
-    ToggleCorner.Parent = ToggleBtn
+    local ToggleBtn = createTextButton(ToggleFrame, {
+        size = UDim2.new(0, 52, 0, 26),
+        position = UDim2.new(1, -56, 0.5, -13),
+        color = default and Theme.toggleOn or Theme.toggleOff,
+        text = ""
+    })
+    createCorner(ToggleBtn, 13)
+    createStroke(ToggleBtn, Theme.border, 1)
     
-    local ToggleCircle = Instance.new("Frame")
-    ToggleCircle.Name = "Circle"
-    ToggleCircle.Size = UDim2.new(0, 18, 0, 18)
-    ToggleCircle.Position = default and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9)
-    ToggleCircle.BackgroundColor3 = getgenv().UI_Themes.Text
-    ToggleCircle.Parent = ToggleBtn
+    local ToggleCircle = createFrame(ToggleBtn, {
+        size = UDim2.new(0, 20, 0, 20),
+        position = default and UDim2.new(1, -23, 0.5, -10) or UDim2.new(0, 3, 0.5, -10),
+        color = Theme.textPrimary
+    })
+    createCorner(ToggleCircle, 10)
     
-    local CircleCorner = Instance.new("UICorner")
-    CircleCorner.CornerRadius = UDim.new(1, 0)
-    CircleCorner.Parent = ToggleCircle
+    local enabled = default
     
-    local enabled = default or false
-    
-    ToggleBtn.MouseButton1Click:Connect(function()
-        enabled = not enabled
+    local setToggle = clonefunction(function(state, animate)
+        animate = animate ~= false
+        enabled = state
         
-        local targetColor = enabled and getgenv().UI_Themes.ToggleOn or getgenv().UI_Themes.ToggleOff
-        local targetPos = enabled and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9)
+        local targetColor = enabled and Theme.toggleOn or Theme.toggleOff
+        local targetPos = enabled and UDim2.new(1, -23, 0.5, -10) or UDim2.new(0, 3, 0.5, -10)
         
-        TweenService:Create(ToggleBtn, TweenInfo.new(0.2), {BackgroundColor3 = targetColor}):Play()
-        TweenService:Create(ToggleCircle, TweenInfo.new(0.2), {Position = targetPos}):Play()
+        if animate then
+            Animations.tween(ToggleBtn, {BackgroundColor3 = targetColor}, 0.2, MathUtils.smoothstep)
+            Animations.springTween(ToggleCircle, {Position = targetPos}, 280, 18)
+        else
+            ToggleBtn.BackgroundColor3 = targetColor
+            ToggleCircle.Position = targetPos
+        end
         
         callback(enabled)
     end)
     
+    local onToggleClick = clonefunction(function()
+        setToggle(not enabled, true)
+    end)
+    
+    local onToggleHover = clonefunction(function()
+        Animations.tween(ToggleBtn, {Size = UDim2.new(0, 54, 0, 28)}, 0.1, MathUtils.smoothstep)
+    end)
+    
+    local onToggleLeave = clonefunction(function()
+        Animations.tween(ToggleBtn, {Size = UDim2.new(0, 52, 0, 26)}, 0.1, MathUtils.smoothstep)
+    end)
+    
+    ToggleBtn.MouseButton1Click:Connect(onToggleClick)
+    ToggleBtn.MouseEnter:Connect(onToggleHover)
+    ToggleBtn.MouseLeave:Connect(onToggleLeave)
+    
     return ToggleFrame, function(state)
-        enabled = state
-        local targetColor = enabled and getgenv().UI_Themes.ToggleOn or getgenv().UI_Themes.ToggleOff
-        local targetPos = enabled and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9)
-        
-        ToggleBtn.BackgroundColor3 = targetColor
-        ToggleCircle.Position = targetPos
+        setToggle(state, true)
     end
 end
 
--- Create slider
-function getgenv().UI_Factory:CreateSlider(parent, name, min, max, default, callback)
-    local SliderFrame = Instance.new("Frame")
-    SliderFrame.Name = name
-    SliderFrame.Size = UDim2.new(1, 0, 0, 55)
-    SliderFrame.BackgroundTransparency = 1
-    SliderFrame.Parent = parent
+-- ═══════════════════════════════════════════════════════════════════
+-- SLIDER CREATION
+-- ═══════════════════════════════════════════════════════════════════
+
+function Factory:CreateSlider(parent, name, config, callback)
+    config = config or {}
+    callback = callback or function() end
     
-    local SliderLabel = Instance.new("TextLabel")
-    SliderLabel.Name = "Label"
-    SliderLabel.Size = UDim2.new(1, -50, 0, 20)
-    SliderLabel.BackgroundTransparency = 1
-    SliderLabel.Text = name .. ": " .. tostring(default)
-    SliderLabel.TextColor3 = getgenv().UI_Themes.Text
-    SliderLabel.TextSize = 13
-    SliderLabel.Font = Enum.Font.Gotham
-    SliderLabel.TextXAlignment = Enum.TextXAlignment.Left
-    SliderLabel.Parent = SliderFrame
+    local min = config.min or 0
+    local max = config.max or 100
+    local defaultValue = config.default or (min + max) / 2
+    local step = config.step or 1
+    local suffix = config.suffix or ""
     
-    local SliderBackground = Instance.new("Frame")
-    SliderBackground.Name = "SliderBG"
-    SliderBackground.Size = UDim2.new(1, 0, 0, 10)
-    SliderBackground.Position = UDim2.new(0, 0, 0, 32)
-    SliderBackground.BackgroundColor3 = getgenv().UI_Themes.Secondary
-    SliderBackground.Parent = SliderFrame
+    local SliderFrame = createFrame(parent, {
+        size = UDim2.new(1, 0, 0, 58),
+        transparency = 1
+    })
     
-    local SliderCorner = Instance.new("UICorner")
-    SliderCorner.CornerRadius = UDim.new(0, 5)
-    SliderCorner.Parent = SliderBackground
+    local SliderLabel = createTextLabel(SliderFrame, {
+        size = UDim2.new(1, -55, 0, 20),
+        text = string_format("%s: %d%s", name, defaultValue, suffix),
+        textSize = 13,
+        textColor = Theme.textPrimary
+    })
     
-    local SliderFill = Instance.new("Frame")
-    SliderFill.Name = "Fill"
-    SliderFill.Size = UDim2.new((default - min) / (max - min), 0, 1, 0)
-    SliderFill.BackgroundColor3 = getgenv().UI_Themes.SliderFill
-    SliderFill.Parent = SliderBackground
+    local SliderTrack = createFrame(SliderFrame, {
+        size = UDim2.new(1, 0, 0, 12),
+        position = UDim2.new(0, 0, 0, 34),
+        color = Theme.sliderTrack
+    })
+    createCorner(SliderTrack, 6)
     
-    local FillCorner = Instance.new("UICorner")
-    FillCorner.CornerRadius = UDim.new(0, 5)
-    FillCorner.Parent = SliderFill
+    local SliderFill = createFrame(SliderTrack, {
+        size = UDim2.new((defaultValue - min) / (max - min), 0, 1, 0),
+        color = Theme.sliderFill
+    })
+    createCorner(SliderFill, 6)
     
-    local SliderButton = Instance.new("TextButton")
-    SliderButton.Name = "SliderButton"
-    SliderButton.Size = UDim2.new(0, 18, 0, 18)
-    SliderButton.Position = UDim2.new((default - min) / (max - min), -9, 0.5, -9)
-    SliderButton.BackgroundColor3 = getgenv().UI_Themes.Text
-    SliderButton.Text = ""
-    SliderButton.AutoButtonColor = false
-    SliderButton.Parent = SliderBackground
-    
-    local ButtonCorner = Instance.new("UICorner")
-    ButtonCorner.CornerRadius = UDim.new(1, 0)
-    ButtonCorner.Parent = SliderButton
+    local SliderThumb = createFrame(SliderTrack, {
+        size = UDim2.new(0, 22, 0, 22),
+        position = UDim2.new((defaultValue - min) / (max - min), -11, 0.5, -11),
+        color = Theme.textPrimary
+    })
+    createCorner(SliderThumb, 11)
+    createStroke(SliderThumb, Theme.border, 2)
     
     local dragging = false
     
-    local function updateSlider(input)
-        local relativePos = SliderBackground.AbsolutePosition.X
-        local width = SliderBackground.AbsoluteSize.X
-        local pos = math.clamp((input.Position.X - relativePos) / width, 0, 1)
-        local value = math.floor(min + (max - min) * pos)
+    local updateSlider = clonefunction(function(input)
+        local relativePos = SliderTrack.AbsolutePosition.X
+        local width = SliderTrack.AbsoluteSize.X
+        local pos = MathUtils.clamp((input.Position.X - relativePos) / width, 0, 1)
+        local value = MathUtils.floor((min + (max - min) * pos) / step) * step
+        value = MathUtils.clamp(value, min, max)
         
-        SliderFill.Size = UDim2.new(pos, 0, 1, 0)
-        SliderButton.Position = UDim2.new(pos, -9, 0.5, -9)
-        SliderLabel.Text = name .. ": " .. tostring(value)
+        local fillAmount = (value - min) / (max - min)
         
+        Animations.tween(SliderFill, {Size = UDim2.new(fillAmount, 0, 1, 0)}, 0.08, MathUtils.smoothstep)
+        Animations.springTween(SliderThumb, {Position = UDim2.new(fillAmount, -11, 0.5, -11)}, 320, 20)
+        
+        SliderLabel.Text = string_format("%s: %d%s", name, value, suffix)
         callback(value)
-    end
+    end)
     
-    SliderButton.MouseButton1Down:Connect(function()
+    local startDrag = clonefunction(function()
         dragging = true
+        Animations.tween(SliderThumb, {Size = UDim2.new(0, 26, 0, 26)}, 0.1, MathUtils.smootherstep)
+        Animations.tween(SliderThumb, {Position = UDim2.new(SliderThumb.Position.X.Scale, -13, 0.5, -13)}, 0.1, MathUtils.spring)
     end)
     
-    UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
+    local endDrag = clonefunction(function()
+        dragging = false
+        Animations.tween(SliderThumb, {Size = UDim2.new(0, 22, 0, 22)}, 0.15, MathUtils.easeOutElastic)
+    end)
+    
+    local onSliderInputEnd = clonefunction(function(input)
+        if dragging and (input.UserInputType == Enum_UserInputType.MouseButton1 or input.UserInputType == Enum_UserInputType.Touch) then
+            endDrag()
         end
     end)
     
-    UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+    local onSliderInputChanged = clonefunction(function(input)
+        if dragging and (input.UserInputType == Enum_UserInputType.MouseMovement or input.UserInputType == Enum_UserInputType.Touch) then
             updateSlider(input)
         end
     end)
     
-    SliderBackground.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
+    local onSliderInputBegan = clonefunction(function(input)
+        if input.UserInputType == Enum_UserInputType.MouseButton1 or input.UserInputType == Enum_UserInputType.Touch then
+            startDrag()
             updateSlider(input)
         end
     end)
     
-    return SliderFrame, function(newValue)
-        local pos = (newValue - min) / (max - min)
-        SliderFill.Size = UDim2.new(pos, 0, 1, 0)
-        SliderButton.Position = UDim2.new(pos, -9, 0.5, -9)
-        SliderLabel.Text = name .. ": " .. tostring(newValue)
+    SliderThumb.MouseButton1Down:Connect(startDrag)
+    UserInputService.InputEnded:Connect(onSliderInputEnd)
+    UserInputService.InputChanged:Connect(onSliderInputChanged)
+    SliderTrack.InputBegan:Connect(onSliderInputBegan)
+    
+    return SliderFrame, function(value)
+        value = MathUtils.clamp(value, min, max)
+        local fillAmount = (value - min) / (max - min)
+        SliderFill.Size = UDim2.new(fillAmount, 0, 1, 0)
+        SliderThumb.Position = UDim2.new(fillAmount, -11, 0.5, -11)
+        SliderLabel.Text = string_format("%s: %d%s", name, value, suffix)
     end
 end
 
--- Create dropdown
-function getgenv().UI_Factory:CreateDropdown(parent, name, options, callback)
-    local DropdownFrame = Instance.new("Frame")
-    DropdownFrame.Name = name
-    DropdownFrame.Size = UDim2.new(1, 0, 0, 38)
-    DropdownFrame.BackgroundTransparency = 1
-    DropdownFrame.Parent = parent
+-- ═══════════════════════════════════════════════════════════════════
+-- DROPDOWN CREATION
+-- ═══════════════════════════════════════════════════════════════════
+
+function Factory:CreateDropdown(parent, name, config, callback)
+    config = config or {}
+    callback = callback or function() end
+    local options = config.options or {"Option 1", "Option 2", "Option 3"}
     
-    local DropdownBtn = Instance.new("TextButton")
-    DropdownBtn.Name = "DropdownBtn"
-    DropdownBtn.Size = UDim2.new(1, 0, 0, 32)
-    DropdownBtn.BackgroundColor3 = getgenv().UI_Themes.Secondary
-    DropdownBtn.Text = name .. "  ▼"
-    DropdownBtn.TextColor3 = getgenv().UI_Themes.Text
-    DropdownBtn.TextSize = 13
-    DropdownBtn.Font = Enum.Font.Gotham
-    DropdownBtn.TextXAlignment = Enum.TextXAlignment.Left
-    DropdownBtn.TextWrapped = true
-    DropdownBtn.AutoButtonColor = false
-    DropdownBtn.Parent = DropdownFrame
+    local DropdownFrame = createFrame(parent, {
+        size = UDim2.new(1, 0, 0, 42),
+        transparency = 1
+    })
     
-    local BtnCorner = Instance.new("UICorner")
-    BtnCorner.CornerRadius = UDim.new(0, 8)
-    BtnCorner.Parent = DropdownBtn
+    local DropdownBtn = createTextButton(DropdownFrame, {
+        size = UDim2.new(1, 0, 0, 36),
+        color = Theme.backgroundSecondary,
+        text = name .. "  ▼",
+        textSize = 13,
+        font = Enum.Font.Gotham
+    })
+    createCorner(DropdownBtn, 8)
+    createStroke(DropdownBtn, Theme.border, 1)
     
-    local Stroke = Instance.new("UIStroke")
-    Stroke.Color = getgenv().UI_Themes.Border
-    Stroke.Thickness = 1
-    Stroke.Parent = DropdownBtn
-    
-    local DropdownList = Instance.new("Frame")
-    DropdownList.Name = "List"
-    DropdownList.Size = UDim2.new(1, 0, 0, 0)
-    DropdownList.Position = UDim2.new(0, 0, 0, 34)
-    DropdownList.BackgroundColor3 = getgenv().UI_Themes.Secondary
-    DropdownList.BorderSizePixel = 0
+    local DropdownList = createFrame(DropdownFrame, {
+        size = UDim2.new(1, 0, 0, 0),
+        position = UDim2.new(0, 0, 0, 38),
+        color = Theme.backgroundSecondary
+    })
+    createCorner(DropdownList, 8)
+    createStroke(DropdownList, Theme.border, 1)
+    createListLayout(DropdownList, 2)
+    createPadding(DropdownList, 5, 5, 0, 0)
     DropdownList.Visible = false
-    DropdownList.AutomaticSize = Enum.AutomaticSize.Y
     DropdownList.ZIndex = 10
-    DropdownList.Parent = DropdownFrame
     
-    local ListCorner = Instance.new("UICorner")
-    ListCorner.CornerRadius = UDim.new(0, 8)
-    ListCorner.Parent = DropdownList
-    
-    local ListLayout = Instance.new("UIListLayout")
-    ListLayout.SortOrder = Enum.SortOrder.LayoutOrder
-    ListLayout.Padding = UDim.new(0, 2)
-    ListLayout.Parent = DropdownList
-    
-    local ListPadding = Instance.new("UIPadding")
-    ListPadding.PaddingTop = UDim.new(0, 5)
-    ListPadding.PaddingBottom = UDim.new(0, 5)
-    ListPadding.Parent = DropdownList
-    
-    local ListStroke = Instance.new("UIStroke")
-    ListStroke.Color = getgenv().UI_Themes.Border
-    ListStroke.Thickness = 1
-    ListStroke.Parent = DropdownList
+    local optionConnections = {}
     
     for _, option in ipairs(options) do
-        local OptionBtn = Instance.new("TextButton")
-        OptionBtn.Name = option
-        OptionBtn.Size = UDim2.new(1, -10, 0, 30)
-        OptionBtn.Position = UDim2.new(0, 5, 0, 0)
-        OptionBtn.BackgroundTransparency = 1
-        OptionBtn.Text = option
-        OptionBtn.TextColor3 = getgenv().UI_Themes.TextSecondary
-        OptionBtn.TextSize = 12
-        OptionBtn.Font = Enum.Font.Gotham
-        OptionBtn.TextXAlignment = Enum.TextXAlignment.Left
-        OptionBtn.AutoButtonColor = false
+        local OptionBtn = createTextButton(DropdownList, {
+            size = UDim2.new(1, -10, 0, 34),
+            position = UDim2.new(0, 5, 0, 0),
+            color = Theme.backgroundSecondary,
+            text = option,
+            textSize = 12,
+            font = Enum.Font.Gotham,
+            textColor = Theme.textSecondary
+        })
+        createCorner(OptionBtn, 6)
         OptionBtn.ZIndex = 10
-        OptionBtn.Parent = DropdownList
+        OptionBtn.AutoButtonColor = false
         
-        OptionBtn.MouseEnter:Connect(function()
-            TweenService:Create(OptionBtn, TweenInfo.new(0.1), {BackgroundColor3 = getgenv().UI_Themes.Main}):Play()
-            OptionBtn.TextColor3 = getgenv().UI_Themes.Text
+        local onOptionEnter = clonefunction(function()
+            Animations.tween(OptionBtn, {BackgroundColor3 = Theme.backgroundTertiary}, 0.08, MathUtils.smoothstep)
+            Animations.tween(OptionBtn, {TextColor3 = Theme.textPrimary}, 0.08, MathUtils.smoothstep)
         end)
         
-        OptionBtn.MouseLeave:Connect(function()
-            TweenService:Create(OptionBtn, TweenInfo.new(0.1), {BackgroundColor3 = Color3.fromRGB(0, 0, 0)}):Play()
-            OptionBtn.TextColor3 = getgenv().UI_Themes.TextSecondary
+        local onOptionLeave = clonefunction(function()
+            Animations.tween(OptionBtn, {BackgroundColor3 = Theme.backgroundSecondary}, 0.08, MathUtils.smoothstep)
+            Animations.tween(OptionBtn, {TextColor3 = Theme.textSecondary}, 0.08, MathUtils.smoothstep)
         end)
         
-        OptionBtn.MouseButton1Click:Connect(function()
+        local onOptionClick = clonefunction(function()
             DropdownBtn.Text = name .. ": " .. option .. "  ▼"
-            callback(option)
-            
+            Animations.tween(DropdownList, {Size = UDim2.new(1, 0, 0, 0)}, 0.2, MathUtils.smoothstep)
+            wait(0.05)
             DropdownList.Visible = false
+            callback(option)
         end)
+        
+        OptionBtn.MouseEnter:Connect(onOptionEnter)
+        OptionBtn.MouseLeave:Connect(onOptionLeave)
+        OptionBtn.MouseButton1Click:Connect(onOptionClick)
     end
     
-    DropdownBtn.MouseButton1Click:Connect(function()
-        DropdownList.Visible = not DropdownList.Visible
+    local isOpen = false
+    
+    local toggleDropdown = clonefunction(function()
+        isOpen = not isOpen
+        
+        if isOpen then
+            Animations.tween(DropdownBtn, {BackgroundColor3 = Theme.backgroundTertiary}, 0.1, MathUtils.smoothstep)
+            DropdownList.Visible = true
+            Animations.tween(DropdownList, {Size = UDim2.new(1, 0, 0, #options * 36 + 10)}, 0.25, MathUtils.easeOutBack)
+        else
+            Animations.tween(DropdownBtn, {BackgroundColor3 = Theme.backgroundSecondary}, 0.1, MathUtils.smoothstep)
+            Animations.tween(DropdownList, {Size = UDim2.new(1, 0, 0, 0)}, 0.15, MathUtils.smoothstep)
+            wait(0.05)
+            DropdownList.Visible = false
+        end
     end)
     
-    -- Close dropdown when clicking outside
-    UserInputService.InputBegan:Connect(function(input, gameProcessed)
-        if gameProcessed then return end
-        if DropdownList.Visible then
+    local closeOnClickOutside = clonefunction(function(input, processed)
+        if processed then return end
+        if isOpen then
             local mousePos = UserInputService:GetMouseLocation()
             local absPos = DropdownFrame.AbsolutePosition
             local absSize = DropdownFrame.AbsoluteSize
             
             if mousePos.X < absPos.X or mousePos.X > absPos.X + absSize.X or
-               mousePos.Y < absPos.Y or mousePos.Y > absPos.Y + absSize.Y + (DropdownList.Visible and DropdownList.AbsoluteSize.Y or 0) then
+               mousePos.Y < absPos.Y or mousePos.Y > absPos.Y + absSize.Y + (isOpen and DropdownList.AbsoluteSize.Y or 0) then
+                isOpen = false
+                Animations.tween(DropdownBtn, {BackgroundColor3 = Theme.backgroundSecondary}, 0.1, MathUtils.smoothstep)
+                Animations.tween(DropdownList, {Size = UDim2.new(1, 0, 0, 0)}, 0.15, MathUtils.smoothstep)
+                wait(0.05)
                 DropdownList.Visible = false
             end
         end
     end)
     
-    return DropdownFrame
+    DropdownBtn.MouseButton1Click:Connect(toggleDropdown)
+    UserInputService.InputBegan:Connect(closeOnClickOutside)
+    
+    return DropdownFrame, function(option)
+        if option then
+            DropdownBtn.Text = name .. ": " .. option .. "  ▼"
+        end
+    end
 end
 
--- Create input
-function getgenv().UI_Factory:CreateInput(parent, name, placeholder, callback)
-    local InputFrame = Instance.new("Frame")
-    InputFrame.Name = name
-    InputFrame.Size = UDim2.new(1, 0, 0, 45)
-    InputFrame.BackgroundTransparency = 1
-    InputFrame.Parent = parent
+-- ═══════════════════════════════════════════════════════════════════
+-- INPUT CREATION
+-- ═══════════════════════════════════════════════════════════════════
+
+function Factory:CreateInput(parent, name, config, callback)
+    config = config or {}
+    callback = callback or function() end
     
-    local InputLabel = Instance.new("TextLabel")
-    InputLabel.Name = "Label"
-    InputLabel.Size = UDim2.new(1, 0, 0, 20)
-    InputLabel.BackgroundTransparency = 1
-    InputLabel.Text = name
-    InputLabel.TextColor3 = getgenv().UI_Themes.Text
-    InputLabel.TextSize = 13
-    InputLabel.Font = Enum.Font.Gotham
-    InputLabel.TextXAlignment = Enum.TextXAlignment.Left
-    InputLabel.Parent = InputFrame
+    local InputFrame = createFrame(parent, {
+        size = UDim2.new(1, 0, 0, 50),
+        transparency = 1
+    })
     
-    local InputBox = Instance.new("TextBox")
-    InputBox.Name = "Input"
-    InputBox.Size = UDim2.new(1, 0, 0, 32)
-    InputBox.Position = UDim2.new(0, 0, 0, 24)
-    InputBox.BackgroundColor3 = getgenv().UI_Themes.InputBg
+    local InputLabel = createTextLabel(InputFrame, {
+        size = UDim2.new(1, 0, 0, 20),
+        text = name,
+        textSize = 13,
+        textColor = Theme.textPrimary
+    })
+    
+    local InputBox = newInstance("TextBox")
+    InputBox.Size = UDim2.new(1, 0, 0, 36)
+    InputBox.Position = UDim2.new(0, 0, 0, 26)
+    InputBox.BackgroundColor3 = Theme.backgroundSecondary
     InputBox.Text = ""
-    InputBox.PlaceholderText = placeholder or ""
-    InputBox.PlaceholderColor3 = getgenv().UI_Themes.TextSecondary
-    InputBox.TextColor3 = getgenv().UI_Themes.Text
+    InputBox.PlaceholderText = config.placeholder or "Enter text..."
+    InputBox.PlaceholderColor3 = Theme.textDisabled
+    InputBox.TextColor3 = Theme.textPrimary
     InputBox.TextSize = 13
     InputBox.Font = Enum.Font.Gotham
-    InputBox.TextXAlignment = Enum.TextXAlignment.Left
+    InputBox.TextXAlignment = Enum_TextXAlignment.Left
     InputBox.ClearTextOnFocus = false
     InputBox.Parent = InputFrame
+    createCorner(InputBox, 8)
+    createStroke(InputBox, Theme.border, 1)
     
-    local InputCorner = Instance.new("UICorner")
-    InputCorner.CornerRadius = UDim.new(0, 8)
-    InputCorner.Parent = InputBox
+    local onInputFocus = clonefunction(function()
+        Animations.tween(InputBox, {BackgroundColor3 = ColorUtils.lighten(Theme.backgroundSecondary, 0.02)}, 0.12, MathUtils.smoothstep)
+        Animations.tween(InputBox, {Size = UDim2.new(1, 0, 0, 38)}, 0.1, MathUtils.smoothstep)
+    end)
     
-    local InputStroke = Instance.new("UIStroke")
-    InputStroke.Color = getgenv().UI_Themes.Border
-    InputStroke.Thickness = 1
-    InputStroke.Parent = InputBox
-    
-    InputBox.FocusLost:Connect(function(enterPressed)
+    local onInputFocusLost = clonefunction(function(enterPressed)
+        Animations.tween(InputBox, {BackgroundColor3 = Theme.backgroundSecondary}, 0.12, MathUtils.smoothstep)
+        Animations.tween(InputBox, {Size = UDim2.new(1, 0, 0, 36)}, 0.1, MathUtils.smoothstep)
+        
         if enterPressed then
             callback(InputBox.Text)
         end
     end)
     
+    InputBox.Focused:Connect(onInputFocus)
+    InputBox.FocusLost:Connect(onInputFocusLost)
+    
     return InputFrame, InputBox
 end
 
--- Create separator
-function getgenv().UI_Factory:CreateSeparator(parent)
-    local Sep = Instance.new("Frame")
-    Sep.Name = "Separator"
-    Sep.Size = UDim2.new(1, 0, 0, 1)
-    Sep.BackgroundColor3 = getgenv().UI_Themes.Border
-    Sep.BackgroundTransparency = 0.5
-    Sep.BorderSizePixel = 0
-    Sep.Parent = parent
-    return Sep
-end
+-- ═══════════════════════════════════════════════════════════════════
+-- KEYBIND CREATION
+-- ═══════════════════════════════════════════════════════════════════
 
--- Create keybind
-function getgenv().UI_Factory:CreateKeybind(parent, name, defaultKey, callback)
-    local KeybindFrame = Instance.new("Frame")
-    KeybindFrame.Name = name
-    KeybindFrame.Size = UDim2.new(1, 0, 0, 32)
-    KeybindFrame.BackgroundTransparency = 1
-    KeybindFrame.Parent = parent
+function Factory:CreateKeybind(parent, name, config, callback)
+    config = config or {}
+    callback = callback or function() end
+    local defaultKey = config.key or Enum_KeyCode.Unknown
     
-    local KeybindLabel = Instance.new("TextLabel")
-    KeybindLabel.Name = "Label"
-    KeybindLabel.Size = UDim2.new(1, -55, 1, 0)
-    KeybindLabel.BackgroundTransparency = 1
-    KeybindLabel.Text = name
-    KeybindLabel.TextColor3 = getgenv().UI_Themes.Text
-    KeybindLabel.TextSize = 13
-    KeybindLabel.Font = Enum.Font.Gotham
-    KeybindLabel.TextXAlignment = Enum.TextXAlignment.Left
-    KeybindLabel.Parent = KeybindFrame
+    local KeybindFrame = createFrame(parent, {
+        size = UDim2.new(1, 0, 0, 36),
+        transparency = 1
+    })
     
-    local KeybindBtn = Instance.new("TextButton")
-    KeybindBtn.Name = "Keybind"
-    KeybindBtn.Size = UDim2.new(0, 50, 0, 26)
-    KeybindBtn.Position = UDim2.new(1, -54, 0.5, -13)
-    KeybindBtn.BackgroundColor3 = getgenv().UI_Themes.Secondary
-    KeybindBtn.Text = defaultKey or "None"
-    KeybindBtn.TextColor3 = getgenv().UI_Themes.Text
-    KeybindBtn.TextSize = 12
-    KeybindBtn.Font = Enum.Font.GothamBold
-    KeybindBtn.AutoButtonColor = false
-    KeybindBtn.Parent = KeybindFrame
+    local KeybindLabel = createTextLabel(KeybindFrame, {
+        size = UDim2.new(1, -58, 1, 0),
+        text = name,
+        textSize = 13,
+        textColor = Theme.textPrimary
+    })
     
-    local BtnCorner = Instance.new("UICorner")
-    BtnCorner.CornerRadius = UDim.new(0, 6)
-    BtnCorner.Parent = KeybindBtn
-    
-    local BtnStroke = Instance.new("UIStroke")
-    BtnStroke.Color = getgenv().UI_Themes.Border
-    BtnStroke.Thickness = 1
-    BtnStroke.Parent = KeybindBtn
+    local KeybindBtn = createTextButton(KeybindFrame, {
+        size = UDim2.new(0, 58, 0, 28),
+        position = UDim2.new(1, -62, 0.5, -14),
+        color = Theme.backgroundSecondary,
+        text = defaultKey.Name or "None",
+        textSize = 12,
+        font = Enum.Font.GothamBold
+    })
+    createCorner(KeybindBtn, 6)
+    createStroke(KeybindBtn, Theme.border, 1)
     
     local listening = false
+    local connection = nil
     
-    KeybindBtn.MouseButton1Click:Connect(function()
+    local onKeybindClick = clonefunction(function()
+        if listening then return end
+        
         listening = true
         KeybindBtn.Text = "..."
-        KeybindBtn.BackgroundColor3 = getgenv().UI_Themes.Accent
+        Animations.tween(KeybindBtn, {BackgroundColor3 = Theme.accent}, 0.1, MathUtils.smoothstep)
         
-        local connection
-        connection = UserInputService.InputBegan:Connect(function(input, gameProcessed)
-            if gameProcessed then return end
+        connection = UserInputService.InputBegan:Connect(function(input, processed)
+            if processed then return end
             
             local key = input.KeyCode
-            if key ~= Enum.KeyCode.Unknown then
-                KeybindBtn.Text = key.Name
-                KeybindBtn.BackgroundColor3 = getgenv().UI_Themes.Secondary
-                callback(key)
+            if key ~= Enum_KeyCode.Unknown then
                 listening = false
-                connection:Disconnect()
+                KeybindBtn.Text = key.Name
+                Animations.tween(KeybindBtn, {BackgroundColor3 = Theme.backgroundSecondary}, 0.1, MathUtils.smoothstep)
+                callback(key)
+                
+                if connection then
+                    connection:Disconnect()
+                    connection = nil
+                end
             end
         end)
     end)
     
+    KeybindBtn.MouseButton1Click:Connect(onKeybindClick)
+    
     return KeybindFrame, function(newKey)
-        KeybindBtn.Text = newKey.Name
+        if connection then
+            connection:Disconnect()
+            connection = nil
+        end
+        listening = false
+        KeybindBtn.Text = newKey.Name or "None"
+        Animations.tween(KeybindBtn, {BackgroundColor3 = Theme.backgroundSecondary}, 0.1, MathUtils.smoothstep)
         callback(newKey)
     end
+end
+
+-- ═══════════════════════════════════════════════════════════════════
+-- SEPARATOR CREATION
+-- ═══════════════════════════════════════════════════════════════════
+
+function Factory:CreateSeparator(parent, config)
+    config = config or {}
+    
+    local Sep = createFrame(parent, {
+        size = UDim2.new(1, 0, 0, 1),
+        color = config.color or Theme.border,
+        transparency = 0.4
+    })
+    
+    return Sep
+end
+
+-- ═══════════════════════════════════════════════════════════════════
+-- COLOR PICKER CREATION
+-- ═══════════════════════════════════════════════════════════════════
+
+function Factory:CreateColorPicker(parent, name, config, callback)
+    config = config or {}
+    callback = callback or function() end
+    local defaultColor = config.default or Color3.fromRGB(255, 85, 255)
+    
+    local PickerFrame = createFrame(parent, {
+        size = UDim2.new(1, 0, 0, 80),
+        transparency = 1
+    })
+    
+    local PickerLabel = createTextLabel(PickerFrame, {
+        size = UDim2.new(1, -80, 0, 20),
+        text = name,
+        textSize = 13,
+        textColor = Theme.textPrimary
+    })
+    
+    local ColorPreview = createFrame(PickerFrame, {
+        size = UDim2.new(0, 50, 0, 50),
+        position = UDim2.new(1, -54, 0, 20),
+        color = defaultColor
+    })
+    createCorner(ColorPreview, 8)
+    createStroke(ColorPreview, Theme.border, 1)
+    
+    -- Color picker UI would go here (simplified for now)
+    callback(defaultColor)
+    
+    return PickerFrame, function(color)
+        ColorPreview.BackgroundColor3 = color
+        callback(color)
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════════════
+-- TOOLTIP CREATION
+-- ═══════════════════════════════════════════════════════════════════
+
+function Factory:CreateTooltip(parent, text, config)
+    config = config or {}
+    
+    local Tooltip = createFrame(parent, {
+        size = UDim2.new(0, 150, 0, 30),
+        position = UDim2.new(0, 0, 0, -35),
+        color = Theme.backgroundTertiary
+    })
+    createCorner(Tooltip, 6)
+    createStroke(Tooltip, Theme.border, 1)
+    Tooltip.Visible = false
+    Tooltip.ZIndex = 100
+    
+    local TooltipLabel = createTextLabel(Tooltip, {
+        size = UDim2.new(1, -10, 1, 0),
+        text = text,
+        textSize = 12,
+        textColor = Theme.textPrimary,
+        textX = Enum_TextXAlignment.Center
+    })
+    
+    return Tooltip
+end
+
+-- ═══════════════════════════════════════════════════════════════════
+-- CUSTOM FONT LOADING
+-- ═══════════════════════════════════════════════════════════════════
+
+local FontConfig = {
+    Url = "https://github.com/i77lhm/storage/raw/refs/heads/main/fonts/Tahoma-Modern.ttf",
+    Name = "TahomaModern",
+    Loaded = false
+}
+
+function Factory:LoadCustomFont(url)
+    url = url or FontConfig.Url
+    
+    local success = pcall(function()
+        local fontData = game:HttpGet(url, true)
+        
+        if success and fontData and getgenv().writefile then
+            getgenv().writefile(FontConfig.Name .. ".ttf", fontData)
+            
+            pcall(function()
+                -- Try to create font object
+                if Font then
+                    FontConfig.Loaded = true
+                end
+            end)
+        end
+    end)
+    
+    return FontConfig.Loaded
+end
+
+function Factory:GetFont()
+    if FontConfig.Loaded then
+        return Font
+    end
+    return Enum.Font.Gotham
 end
